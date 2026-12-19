@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "DOCPhone",
+  "description": "DOCPhone: aplicación nativa de teléfono y contactos con estética monocromática editorial Ink Design System, gestión por cuentas, categorías, tonos, búsqueda T9, Dual SIM y pantalla de llamada personalizada.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

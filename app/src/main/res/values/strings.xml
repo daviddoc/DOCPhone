@@ -1,3 +1,31 @@
 <resources>
-    <string name="app_name">My Application</string>
+    <string name="app_name">DOCPhone</string>
+    <string name="tab_favorites">Favoritos</string>
+    <string name="tab_recents">Recientes</string>
+    <string name="tab_contacts">Contactos</string>
+    <string name="tab_dialer">Teclado</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="filter_all_calls">Todas</string>
+    <string name="filter_missed_calls">Perdidas</string>
+    <string name="action_call">Llamar</string>
+    <string name="action_answer">Contestar</string>
+    <string name="action_hangup">Colgar</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_favorite">Favorito</string>
+    <string name="action_unfavorite">Quitar favorito</string>
+    <string name="action_message">Mensaje</string>
+    <string name="action_block">Bloquear</string>
+    <string name="action_unblock">Desbloquear</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_clear">Limpiar</string>
+    <string name="search_contacts_hint">Buscar en todos los contactos…</string>
+    <string name="incoming_call_label">Llamada entrante</string>
+    <string name="dialing_call_label">Llamando…</string>
+    <string name="active_call_label">En llamada</string>
+    <string name="unknown_account_label">Sin cuenta</string>
+    <string name="unknown_caller_label">Desconocido</string>
 </resources>
