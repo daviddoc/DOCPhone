@@ -1,0 +1,119 @@
+name: Build & Release DOCPhone
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Versión / etiqueta de la release (ej. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+      release_notes:
+        description: 'Notas de la versión (opcional; si se deja vacío se generan automáticamente)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Compilar APK y publicar Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Configurar caché de Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Aceptar licencias del SDK de Android
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Preparar firma y compilar APK de DOCPhone
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          chmod +x ./gradlew
+
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            echo "Usando clave de firma release configurada en Secrets..."
+            echo "${KEYSTORE_BASE64}" | base64 -d > my-upload-key.jks
+            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            ./gradlew :app:assembleRelease --no-daemon
+            APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          else
+            echo "Usando clave de firma compatible con AI Studio (debug.keystore.base64)..."
+            if [ -f "debug.keystore.base64" ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v -keystore debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=DOCPhone,O=DOCPhone,C=ES"
+            fi
+            ./gradlew :app:assembleDebug --no-daemon
+            APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "${APK_SRC}" ] || [ ! -f "${APK_SRC}" ]; then
+            echo "No se encontró el APK compilado."
+            exit 1
+          fi
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${INPUT_TAG}"
+          else
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
+
+          APK_OUT="DOCPhone-${TAG_NAME}.apk"
+          cp "${APK_SRC}" "${APK_OUT}"
+          echo "TAG_NAME=${TAG_NAME}" >> "${GITHUB_ENV}"
+          echo "APK_OUT=${APK_OUT}" >> "${GITHUB_ENV}"
+          ls -lh "${APK_OUT}"
+
+      - name: Guardar APK como artefacto del workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOCPhone-APK-${{ env.TAG_NAME }}
+          path: ${{ env.APK_OUT }}
+          retention-days: 30
+
+      - name: Publicar Release en GitHub con el APK adjunto
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "La release ${TAG_NAME} ya existe; actualizando el APK adjunto..."
+            gh release upload "${TAG_NAME}" "${APK_OUT}" --clobber
+          else
+            echo "Creando nueva release ${TAG_NAME}..."
+            if [ -n "${CUSTOM_NOTES}" ]; then
+              gh release create "${TAG_NAME}" "${APK_OUT}" \
+                --title "DOCPhone ${TAG_NAME}" \
+                --notes "${CUSTOM_NOTES}" \
+                --target "${GITHUB_SHA}"
+            else
+              gh release create "${TAG_NAME}" "${APK_OUT}" \
+                --title "DOCPhone ${TAG_NAME}" \
+                --generate-notes \
+                --target "${GITHUB_SHA}"
+            fi
+          fi
