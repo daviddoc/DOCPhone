@@ -35,12 +35,17 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Configurar caché de Gradle
+      - name: Configurar Gradle 9.3.1 y caché
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Aceptar licencias del SDK de Android
         run: |
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ -n "${SDK_DIR}" ] && [ -x "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Preparar firma y compilar APK de DOCPhone
         env:
@@ -49,13 +54,22 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          chmod +x ./gradlew
+          if [ ! -f ".env.example" ]; then
+            touch .env.example
+          fi
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
 
           if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
             echo "Usando clave de firma release configurada en Secrets..."
             echo "${KEYSTORE_BASE64}" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
-            ./gradlew :app:assembleRelease --no-daemon
+            "${GRADLE_CMD}" :app:assembleRelease --no-daemon
             APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
             echo "Usando clave de firma compatible con AI Studio (debug.keystore.base64)..."
@@ -67,7 +81,7 @@ jobs:
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=DOCPhone,O=DOCPhone,C=ES"
             fi
-            ./gradlew :app:assembleDebug --no-daemon
+            "${GRADLE_CMD}" :app:assembleDebug --no-daemon
             APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
 
