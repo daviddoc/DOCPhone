@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.BlockedNumberContract
+import android.provider.Telephony
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
@@ -72,6 +73,32 @@ object TelecomHelper {
         }.getOrNull()
     }
 
+    fun isDefaultSmsApp(context: Context): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                rm?.isRoleHeld(RoleManager.ROLE_SMS) == true
+            } else {
+                Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+            }
+        }.getOrDefault(false)
+    }
+
+    fun createDefaultSmsIntent(context: Context): Intent? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_SMS)) {
+                    rm.createRequestRoleIntent(RoleManager.ROLE_SMS)
+                } else null
+            } else {
+                Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
+                    putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
+                }
+            }
+        }.getOrNull()
+    }
+
     fun hasCallPhonePermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
             PackageManager.PERMISSION_GRANTED
@@ -103,7 +130,8 @@ object TelecomHelper {
                         displayName = displayName,
                         carrierName = carrier,
                         number = matchingSub?.number.orEmpty(),
-                        phoneAccountHandle = handle
+                        phoneAccountHandle = handle,
+                        subscriptionId = matchingSub?.subscriptionId ?: -1
                     )
                 }
             } else {
@@ -114,7 +142,8 @@ object TelecomHelper {
                         displayName = sub.displayName?.toString()?.ifBlank { "SIM ${idx + 1}" } ?: "SIM ${idx + 1}",
                         carrierName = sub.carrierName?.toString().orEmpty(),
                         number = sub.number.orEmpty(),
-                        phoneAccountHandle = null
+                        phoneAccountHandle = null,
+                        subscriptionId = sub.subscriptionId
                     )
                 }
             }

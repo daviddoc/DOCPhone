@@ -61,33 +61,41 @@ class InkInCallService : InCallService() {
         }
         startActivity(intent)
 
-        // Resolve full contact + Account Alias (Personal / Trabajo / etc.) asynchronously
+        // Resolve full contact + Account Alias + extra fields asynchronously
         scope.launch {
-            val db = InkPhoneDatabase.getInstance(applicationContext)
-            val contactsRepo = ContactsRepository(applicationContext, db.dao())
-            val (contacts, _) = contactsRepo.loadContactsAndAccounts()
-            val matched = contacts.firstOrNull { contact ->
-                contact.phones.any { T9Matcher.phonesMatch(it.number, number) }
-            }
-            val normalized = T9Matcher.normalizePhone(number)
-            val isBlocked = db.dao().getAllBlockedNumbers().any {
-                T9Matcher.phonesMatch(it.normalizedNumber, normalized)
-            }
+            runCatching {
+                val db = InkPhoneDatabase.getInstance(applicationContext)
+                val contactsRepo = ContactsRepository(applicationContext, db.dao())
+                val (contacts, _) = contactsRepo.loadContactsAndAccounts()
+                val matched = contacts.firstOrNull { contact ->
+                    contact.phones.any { T9Matcher.phonesMatch(it.number, number) }
+                }
+                val normalized = T9Matcher.normalizePhone(number)
+                val isBlocked = db.dao().getAllBlockedNumbers().any {
+                    T9Matcher.phonesMatch(it.normalizedNumber, normalized)
+                }
 
-            if (matched != null) {
-                ActiveCallManager.updateCallerIdentity(
-                    contactName = matched.displayName,
-                    accountName = matched.primaryAccountAlias.uppercase(),
-                    categoryLabel = matched.categoryNames.joinToString(" · "),
-                    isSpam = isBlocked
-                )
-            } else {
-                ActiveCallManager.updateCallerIdentity(
-                    contactName = number,
-                    accountName = if (isBlocked) "POSIBLE SPAM" else "NO GUARDADO",
-                    categoryLabel = "",
-                    isSpam = isBlocked
-                )
+                if (matched != null) {
+                    ActiveCallManager.updateCallerIdentity(
+                        contactName = matched.displayName,
+                        accountName = matched.primaryAccountAlias.uppercase(),
+                        categoryLabel = matched.categoryNames.joinToString(" · "),
+                        isSpam = isBlocked,
+                        photoUri = matched.photoUri,
+                        organization = matched.organization,
+                        jobTitle = matched.jobTitle,
+                        notes = matched.notes,
+                        email = matched.emails.firstOrNull()?.address.orEmpty(),
+                        address = matched.address
+                    )
+                } else {
+                    ActiveCallManager.updateCallerIdentity(
+                        contactName = number,
+                        accountName = if (isBlocked) "POSIBLE SPAM" else "NO GUARDADO",
+                        categoryLabel = "",
+                        isSpam = isBlocked
+                    )
+                }
             }
         }
     }

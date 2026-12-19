@@ -19,11 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Upload
@@ -43,6 +45,7 @@ import com.example.data.local.BlockedNumberEntity
 import com.example.data.model.AccountProfile
 import com.example.data.model.CategoryInfo
 import com.example.data.model.SimSlotInfo
+import com.example.data.prefs.InCallExtraField
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UserPreferences
 import com.example.designsystem.InkBadge
@@ -69,6 +72,7 @@ import com.example.designsystem.InkToggleSwitch
 fun SettingsScreen(
     preferences: UserPreferences,
     isDefaultDialer: Boolean,
+    isDefaultSmsApp: Boolean,
     isCallScreeningActive: Boolean,
     hasAllPermissions: Boolean,
     accounts: List<AccountProfile>,
@@ -77,6 +81,7 @@ fun SettingsScreen(
     blockedNumbers: List<BlockedNumberEntity>,
     onBack: () -> Unit,
     onRequestDefaultDialer: () -> Unit,
+    onRequestDefaultSms: () -> Unit,
     onRequestCallScreeningRole: () -> Unit,
     onRequestPermissions: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
@@ -85,6 +90,8 @@ fun SettingsScreen(
     onSetBaseFontSize: (Float) -> Unit,
     onSetPreferredSimId: (String) -> Unit,
     onSetAutoRejectBlocked: (Boolean) -> Unit,
+    onSetShowInCallPhoto: (Boolean) -> Unit,
+    onToggleInCallExtraField: (InCallExtraField) -> Unit,
     onUpdateAccount: (accountKey: String, alias: String, ringtoneUri: String?) -> Unit,
     onToggleAccountEnabled: (accountKey: String, enabled: Boolean) -> Unit,
     onCreateAccount: (alias: String, ringtoneUri: String?) -> Unit,
@@ -120,9 +127,9 @@ fun SettingsScreen(
                 .testTag("settings_list"),
             contentPadding = PaddingValues(bottom = 36.dp)
         ) {
-            // 1. Default Dialer & System Permissions
+            // 1. Default Dialer, Default SMS & System Permissions
             item {
-                InkSectionHeader(title = "Teléfono y sistema")
+                InkSectionHeader(title = "Teléfono, SMS y sistema")
                 InkCard(
                     modifier = Modifier.padding(horizontal = InkTheme.spacing.screenHorizontal, vertical = 4.dp),
                     emphasized = !isDefaultDialer
@@ -164,13 +171,108 @@ fun SettingsScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+
+                InkCard(
+                    modifier = Modifier.padding(horizontal = InkTheme.spacing.screenHorizontal, vertical = 4.dp),
+                    emphasized = !isDefaultSmsApp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App de SMS predeterminada",
+                                style = InkTheme.typography.title.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (isDefaultSmsApp) {
+                                    "Activa: DOCPhone recibe, notifica, envía y gestiona tus SMS."
+                                } else {
+                                    "Actívala para gestionar, marcar como leídos y borrar SMS desde DOCPhone."
+                                },
+                                style = InkTheme.typography.subtitle
+                            )
+                        }
+                        InkBadge(
+                            text = if (isDefaultSmsApp) "ACTIVA" else "PENDIENTE",
+                            inverted = isDefaultSmsApp
+                        )
+                    }
+                    if (!isDefaultSmsApp) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        InkPrimaryButton(
+                            text = "Establecer como app de SMS",
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            onClick = onRequestDefaultSms,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_default_sms_button")
+                        )
+                    }
+                }
+
                 if (!hasAllPermissions) {
                     InkListRow(
-                        title = "Permisos de teléfono y contactos",
+                        title = "Permisos de teléfono, SMS y contactos",
                         subtitle = "Conceder permisos pendientes para lectura/escritura",
                         leadingIcon = Icons.Rounded.Security,
                         onClick = onRequestPermissions
                     )
+                }
+            }
+
+            // 1B. In-Call Screen Configuration (Photo + up to 3 extra contact fields)
+            item {
+                InkSectionHeader(title = "Pantalla de llamada")
+                InkSwitchRow(
+                    title = "Mostrar foto del contacto",
+                    subtitle = "Muestra la foto en llamadas entrantes y activas si el contacto tiene una guardada",
+                    leadingIcon = Icons.Rounded.Photo,
+                    checked = preferences.showInCallPhoto,
+                    onCheckedChange = onSetShowInCallPhoto,
+                    modifier = Modifier.testTag("settings_incall_photo_switch")
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = InkTheme.spacing.screenHorizontal, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "CAMPOS ADICIONALES EN LLAMADA (${preferences.inCallExtraFields.size}/${UserPreferences.MAX_INCALL_EXTRA_FIELDS})",
+                        style = InkTheme.typography.badge,
+                        color = InkTheme.colors.inkMuted
+                    )
+                    Text(
+                        text = "Elige 0, 1, 2 o hasta 3 datos del contacto (centro, cargo, notas…) para verlos durante una llamada si están rellenos.",
+                        style = InkTheme.typography.caption,
+                        color = InkTheme.colors.inkMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        InCallExtraField.entries.forEach { field ->
+                            val selectedIndex = preferences.inCallExtraFields.indexOf(field)
+                            val selected = selectedIndex >= 0
+                            InkFilterChip(
+                                label = if (selected) "${selectedIndex + 1}. ${field.label}" else field.label,
+                                selected = selected,
+                                onClick = { onToggleInCallExtraField(field) },
+                                modifier = Modifier.testTag("settings_incall_field_${field.name.lowercase()}")
+                            )
+                        }
+                    }
+                    if (preferences.inCallExtraFields.isNotEmpty()) {
+                        Text(
+                            text = "Se mostrarán: ${preferences.inCallExtraFields.joinToString(" · ") { it.label }}",
+                            style = InkTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
+                            color = InkTheme.colors.ink
+                        )
+                    }
                 }
             }
 

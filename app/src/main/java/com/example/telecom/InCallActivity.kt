@@ -28,13 +28,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.data.prefs.InCallExtraField
 import com.example.data.prefs.PreferencesRepository
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UserPreferences
@@ -102,6 +112,8 @@ class InCallActivity : ComponentActivity() {
                 callState?.let { state ->
                     InCallScreenContent(
                         state = state,
+                        showPhoto = prefs.showInCallPhoto,
+                        extraFields = prefs.inCallExtraFields,
                         onAnswer = { ActiveCallManager.answer() },
                         onHangup = { ActiveCallManager.hangup() },
                         onToggleMute = { ActiveCallManager.toggleMute() },
@@ -133,6 +145,12 @@ class InCallActivity : ComponentActivity() {
 @Composable
 fun InCallScreenContent(
     state: ActiveCallUiState,
+    showPhoto: Boolean = true,
+    extraFields: List<InCallExtraField> = listOf(
+        InCallExtraField.ORGANIZATION,
+        InCallExtraField.JOB_TITLE,
+        InCallExtraField.CATEGORY
+    ),
     onAnswer: () -> Unit,
     onHangup: () -> Unit,
     onToggleMute: () -> Unit,
@@ -215,12 +233,16 @@ fun InCallScreenContent(
                 }
             }
 
-            // CENTER: Contact Name very large + Phone number + Live status/timer
+            // CENTER: Optional photo + Contact Name + Phone number + Configurable extra fields + Live status/timer
+            val showExpandedIdentity = !showDtmfPad || state.phase == CallPhase.RINGING
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 16.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp)
             ) {
                 val statusLabel = when (state.phase) {
                     CallPhase.RINGING -> "LLAMADA ENTRANTE"
@@ -238,13 +260,32 @@ fun InCallScreenContent(
                     modifier = Modifier.testTag("incall_status_text")
                 )
 
+                if (showExpandedIdentity && showPhoto && !state.photoUri.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    val photoShape = InkTheme.shapes.iconFrame(roundedRadius = 18.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(photoShape)
+                            .border(InkTheme.spacing.strokeStrong, colors.borderStrong, photoShape)
+                            .testTag("incall_contact_photo")
+                    ) {
+                        AsyncImage(
+                            model = state.photoUri,
+                            contentDescription = "Foto de ${state.contactName}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = state.contactName,
                     style = InkTheme.typography.display.copy(
-                        fontSize = 36.sp,
-                        lineHeight = 42.sp,
+                        fontSize = if (showExpandedIdentity) 34.sp else 28.sp,
+                        lineHeight = if (showExpandedIdentity) 40.sp else 34.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = colors.ink,
@@ -255,7 +296,7 @@ fun InCallScreenContent(
                 )
 
                 if (state.phoneNumber.isNotBlank() && state.phoneNumber != state.contactName) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = state.phoneNumber,
                         style = InkTheme.typography.title,
@@ -264,9 +305,36 @@ fun InCallScreenContent(
                     )
                 }
 
-                if (state.categoryLabel.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    InkBadge(text = state.categoryLabel, inverted = false)
+                // Configurable extra fields (up to 3 selected in Settings)
+                if (showExpandedIdentity && extraFields.isNotEmpty()) {
+                    val resolvedExtras = remember(state, extraFields) {
+                        extraFields.take(UserPreferences.MAX_INCALL_EXTRA_FIELDS).mapNotNull { field ->
+                            val value = when (field) {
+                                InCallExtraField.ORGANIZATION -> state.organization.trim()
+                                InCallExtraField.JOB_TITLE -> state.jobTitle.trim()
+                                InCallExtraField.CATEGORY -> state.categoryLabel.trim()
+                                InCallExtraField.NOTES -> state.notes.trim()
+                                InCallExtraField.EMAIL -> state.email.trim()
+                                InCallExtraField.ADDRESS -> state.address.trim()
+                            }
+                            if (value.isBlank()) null else field to value
+                        }
+                    }
+
+                    if (resolvedExtras.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("incall_extra_fields")
+                        ) {
+                            resolvedExtras.forEach { (field, value) ->
+                                InCallExtraFieldRow(field = field, value = value)
+                            }
+                        }
+                    }
                 }
 
                 // Inline DTMF pad during active call
@@ -443,6 +511,53 @@ private fun InCallToggleAction(
             style = InkTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),
             color = fg,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun InCallExtraFieldRow(
+    field: InCallExtraField,
+    value: String
+) {
+    val colors = InkTheme.colors
+    if (field == InCallExtraField.CATEGORY) {
+        InkBadge(text = value, inverted = false)
+        return
+    }
+    val icon = when (field) {
+        InCallExtraField.ORGANIZATION -> Icons.Rounded.Business
+        InCallExtraField.JOB_TITLE -> Icons.Rounded.WorkOutline
+        InCallExtraField.NOTES -> Icons.Rounded.Notes
+        InCallExtraField.EMAIL -> Icons.Rounded.Email
+        InCallExtraField.ADDRESS -> Icons.Rounded.LocationOn
+        InCallExtraField.CATEGORY -> Icons.Rounded.Business
+    }
+    val shape = InkTheme.shapes.control()
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .border(InkTheme.spacing.strokeDefault, colors.borderStrong, shape)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = field.label,
+            tint = colors.ink,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = value,
+            style = InkTheme.typography.subtitle.copy(
+                fontWeight = if (field == InCallExtraField.ORGANIZATION) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = colors.ink,
+            textAlign = TextAlign.Center,
+            maxLines = if (field == InCallExtraField.NOTES) 2 else 1,
             overflow = TextOverflow.Ellipsis
         )
     }

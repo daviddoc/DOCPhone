@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -22,11 +23,13 @@ class MainActivity : ComponentActivity() {
 
     private val phoneViewModel: PhoneViewModel by viewModels()
     private var incomingDialNumber by mutableStateOf<String?>(null)
+    private var incomingSmsAddress by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         incomingDialNumber = extractDialNumber(intent)
+        incomingSmsAddress = extractSmsAddress(intent)
 
         setContent {
             val state by phoneViewModel.uiState.collectAsStateWithLifecycle()
@@ -54,7 +57,9 @@ class MainActivity : ComponentActivity() {
 
             InkPhoneApp(
                 viewModel = phoneViewModel,
-                initialDialNumber = incomingDialNumber
+                initialDialNumber = incomingDialNumber,
+                initialSmsAddress = incomingSmsAddress,
+                onConsumeInitialSms = { incomingSmsAddress = null }
             )
         }
     }
@@ -65,6 +70,9 @@ class MainActivity : ComponentActivity() {
         extractDialNumber(intent)?.let { number ->
             incomingDialNumber = number
             phoneViewModel.setDialerInput(number)
+        }
+        extractSmsAddress(intent)?.let { address ->
+            incomingSmsAddress = address
         }
     }
 
@@ -77,5 +85,14 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return null
         val data = intent.data ?: return null
         return if (data.scheme == "tel") data.schemeSpecificPart?.trim()?.takeIf { it.isNotBlank() } else null
+    }
+
+    private fun extractSmsAddress(intent: Intent?): String? {
+        if (intent == null) return null
+        val data = intent.data ?: return null
+        val scheme = data.scheme?.lowercase() ?: return null
+        if (scheme !in setOf("sms", "smsto", "mms", "mmsto")) return null
+        val raw = data.schemeSpecificPart?.substringBefore('?') ?: return null
+        return Uri.decode(raw).trim().takeIf { it.isNotBlank() }
     }
 }

@@ -95,6 +95,7 @@ fun ContactDetailScreen(
     isBlocked: Boolean,
     onBack: () -> Unit,
     onCall: (String) -> Unit,
+    onOpenSms: (String) -> Unit,
     onToggleFavorite: (ContactItem) -> Unit,
     onEditContact: (ContactItem) -> Unit,
     onCreateFromUnknown: (String) -> Unit,
@@ -275,7 +276,7 @@ fun ContactDetailScreen(
                             InkOutlinedButton(
                                 text = "SMS",
                                 icon = Icons.Rounded.ChatBubbleOutline,
-                                onClick = { TelecomHelper.openSms(context, primaryPhone) },
+                                onClick = { onOpenSms(primaryPhone) },
                                 modifier = Modifier.weight(1f).testTag("detail_sms_button")
                             )
                             InkOutlinedButton(
@@ -337,7 +338,7 @@ fun ContactDetailScreen(
                             icon = Icons.Rounded.ChatBubbleOutline,
                             contentDescription = "SMS a ${phone.number}",
                             bordered = false,
-                            onClick = { TelecomHelper.openSms(context, phone.number) }
+                            onClick = { onOpenSms(phone.number) }
                         )
                         InkIconButton(
                             icon = Icons.Rounded.Call,

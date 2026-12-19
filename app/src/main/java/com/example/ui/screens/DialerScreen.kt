@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -183,12 +184,33 @@ fun DialerScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Editable & Paste-friendly large number display
+        val isPrivatePrefix = dialedNumber.startsWith("#31#")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            InkIconButton(
+                icon = Icons.Rounded.VisibilityOff,
+                contentDescription = if (isPrivatePrefix) {
+                    "Quitar llamada privada (#31#)"
+                } else {
+                    "Llamada privada (#31#)"
+                },
+                bordered = isPrivatePrefix,
+                inverted = isPrivatePrefix,
+                onClick = {
+                    val updated = if (isPrivatePrefix) {
+                        dialedNumber.removePrefix("#31#")
+                    } else {
+                        "#31#$dialedNumber"
+                    }
+                    onNumberChange(updated)
+                },
+                modifier = Modifier.testTag("dialer_private_button")
+            )
+
             InkIconButton(
                 icon = Icons.Rounded.ContentPaste,
                 contentDescription = "Pegar número",
@@ -212,7 +234,9 @@ fun DialerScreen(
                         text = "Marca o busca T9",
                         style = InkTheme.typography.title,
                         color = colors.inkMuted,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 BasicTextField(
@@ -222,9 +246,9 @@ fun DialerScreen(
                     },
                     singleLine = true,
                     textStyle = InkTheme.typography.display.copy(
-                        fontSize = if (dialedNumber.length > 12) 24.sp else 30.sp,
+                        fontSize = if (dialedNumber.length > 10) 22.sp else 28.sp,
                         textAlign = TextAlign.Center,
-                        letterSpacing = 1.sp,
+                        letterSpacing = 0.8.sp,
                         color = colors.ink
                     ),
                     cursorBrush = SolidColor(colors.ink),

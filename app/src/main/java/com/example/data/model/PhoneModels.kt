@@ -132,7 +132,48 @@ data class SimSlotInfo(
     val displayName: String,
     val carrierName: String,
     val number: String,
-    val phoneAccountHandle: PhoneAccountHandle?
+    val phoneAccountHandle: PhoneAccountHandle?,
+    val subscriptionId: Int = -1
+)
+
+data class SmsMessageItem(
+    val id: Long,
+    val threadId: Long,
+    val address: String,
+    val normalizedAddress: String,
+    val body: String,
+    val timestamp: Long,
+    val isIncoming: Boolean,
+    val isRead: Boolean,
+    val subscriptionId: Int = -1
+)
+
+data class SmsConversation(
+    val conversationKey: String,
+    val threadIds: Set<Long>,
+    val address: String,
+    val normalizedAddress: String,
+    val contactId: Long?,
+    val lookupKey: String?,
+    val displayName: String,
+    val accountAlias: String?,
+    val photoUri: String?,
+    val latestBody: String,
+    val latestTimestamp: Long,
+    val dateShortLabel: String,
+    val unreadCount: Int,
+    val isLastIncoming: Boolean,
+    val isBlocked: Boolean,
+    val messages: List<SmsMessageItem>
+) {
+    val messageCount: Int get() = messages.size
+}
+
+data class SmsTimeSection(
+    val sectionId: String,
+    val badge: String?,
+    val title: String,
+    val conversations: List<SmsConversation>
 )
 
 enum class ShareFormat(val title: String, val subtitle: String) {

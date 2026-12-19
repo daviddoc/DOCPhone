@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.People
@@ -65,12 +66,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ContactDraft
 import com.example.data.model.ContactItem
 import com.example.data.model.EmailEntry
 import com.example.data.model.PhoneEntry
 import com.example.data.prefs.ThemeMode
+import com.example.data.repository.SmsRepository
+import com.example.data.util.T9Matcher
 import com.example.designsystem.InkBadge
 import com.example.designsystem.InkBottomSheetFrame
 import com.example.designsystem.InkDesignTheme
@@ -85,12 +89,15 @@ import com.example.ui.screens.ContactEditorScreen
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.DialerScreen
 import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.MessageThreadScreen
+import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.RecentsScreen
 import com.example.ui.screens.SettingsScreen
 
 enum class MainTab(val title: String, val icon: ImageVector) {
     FAVORITES("Favoritos", Icons.Rounded.Star),
     RECENTS("Recientes", Icons.Rounded.History),
+    MESSAGES("Mensajes", Icons.Rounded.ChatBubbleOutline),
     CONTACTS("Contactos", Icons.Rounded.People),
     DIALER("Teclado", Icons.Rounded.Dialpad)
 }
@@ -102,6 +109,7 @@ sealed interface AppOverlayRoute {
         val lookupKey: String? = null
     ) : AppOverlayRoute
     data class ContactEditor(val draft: ContactDraft) : AppOverlayRoute
+    data class MessageThread(val address: String) : AppOverlayRoute
     data object Settings : AppOverlayRoute
 }
 
@@ -109,13 +117,21 @@ sealed interface AppOverlayRoute {
 @Composable
 fun InkPhoneApp(
     viewModel: PhoneViewModel,
-    initialDialNumber: String? = null
+    initialDialNumber: String? = null,
+    initialSmsAddress: String? = null,
+    onConsumeInitialSms: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var currentTab by remember {
-        mutableStateOf(if (!initialDialNumber.isNullOrBlank()) MainTab.DIALER else MainTab.RECENTS)
+        mutableStateOf(
+            when {
+                !initialSmsAddress.isNullOrBlank() -> MainTab.MESSAGES
+                !initialDialNumber.isNullOrBlank() -> MainTab.DIALER
+                else -> MainTab.RECENTS
+            }
+        )
     }
     var overlayStack by remember { mutableStateOf<List<AppOverlayRoute>>(emptyList()) }
     var pendingRingtoneCallback by remember { mutableStateOf<((String?, String?) -> Unit)?>(null) }
@@ -125,6 +141,14 @@ fun InkPhoneApp(
         if (!initialDialNumber.isNullOrBlank()) {
             viewModel.setDialerInput(initialDialNumber)
             currentTab = MainTab.DIALER
+        }
+    }
+
+    LaunchedEffect(initialSmsAddress) {
+        if (!initialSmsAddress.isNullOrBlank()) {
+            currentTab = MainTab.MESSAGES
+            overlayStack = listOf(AppOverlayRoute.MessageThread(initialSmsAddress))
+            onConsumeInitialSms()
         }
     }
 
@@ -146,6 +170,9 @@ fun InkPhoneApp(
             add(Manifest.permission.WRITE_CALL_LOG)
             add(Manifest.permission.CALL_PHONE)
             add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_SMS)
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.RECEIVE_SMS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 add(Manifest.permission.ANSWER_PHONE_CALLS)
                 add(Manifest.permission.READ_PHONE_NUMBERS)
@@ -217,6 +244,15 @@ fun InkPhoneApp(
             defaultDialerLauncher.launch(intent)
         } else {
             viewModel.postMessage("Cambia la app de teléfono predeterminada en los ajustes del sistema")
+        }
+    }
+
+    fun launchDefaultSmsRequest() {
+        val intent = TelecomHelper.createDefaultSmsIntent(context)
+        if (intent != null) {
+            defaultDialerLauncher.launch(intent)
+        } else {
+            viewModel.postMessage("Cambia la app de SMS predeterminada en los ajustes del sistema")
         }
     }
 
@@ -312,6 +348,7 @@ fun InkPhoneApp(
                         isBlocked = viewModel.isNumberBlocked(targetNumber),
                         onBack = { popOverlay() },
                         onCall = { viewModel.initiateCall(it) },
+                        onOpenSms = { number -> pushOverlay(AppOverlayRoute.MessageThread(number)) },
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
                         onEditContact = { openEditorForContact(it) },
                         onCreateFromUnknown = { num -> openNewContact(num) },
@@ -327,10 +364,58 @@ fun InkPhoneApp(
                             if (shouldBlock) viewModel.blockNumber(num)
                             else {
                                 state.blockedNumbers
-                                    .firstOrNull { com.example.data.util.T9Matcher.phonesMatch(it.normalizedNumber, num) }
+                                    .firstOrNull { T9Matcher.phonesMatch(it.normalizedNumber, num) }
                                     ?.let { viewModel.unblockNumber(it.normalizedNumber) }
                             }
                         },
+                        onNotify = { viewModel.postMessage(it) }
+                    )
+                }
+
+                is AppOverlayRoute.MessageThread -> {
+                    val targetKey = SmsRepository.canonicalSenderKey(activeOverlay.address)
+                    val conversation = state.smsConversations.firstOrNull {
+                        it.conversationKey == targetKey
+                    }
+                    val matchedContact = conversation?.contactId?.let { id ->
+                        state.contacts.firstOrNull { it.contactId == id }
+                    } ?: state.contacts.firstOrNull { c ->
+                        c.phones.any { T9Matcher.phonesMatch(it.number, activeOverlay.address) }
+                    }
+                    MessageThreadScreen(
+                        address = conversation?.address ?: activeOverlay.address,
+                        conversation = conversation,
+                        contact = matchedContact,
+                        activeSims = state.activeSims,
+                        isBlocked = viewModel.isNumberBlocked(conversation?.address ?: activeOverlay.address),
+                        isDefaultSmsApp = state.isDefaultSmsApp,
+                        onBack = { popOverlay() },
+                        onSendSms = { addr, body, subId ->
+                            viewModel.sendSms(addr, body, subId)
+                        },
+                        onCallClick = { viewModel.initiateCall(it) },
+                        onOpenContactInfo = {
+                            pushOverlay(
+                                AppOverlayRoute.ContactDetail(
+                                    contactId = matchedContact?.contactId,
+                                    unknownNumber = conversation?.address ?: activeOverlay.address,
+                                    lookupKey = matchedContact?.lookupKey
+                                )
+                            )
+                        },
+                        onToggleBlock = { num, shouldBlock ->
+                            if (shouldBlock) viewModel.blockNumber(num)
+                            else {
+                                state.blockedNumbers
+                                    .firstOrNull { T9Matcher.phonesMatch(it.normalizedNumber, num) }
+                                    ?.let { viewModel.unblockNumber(it.normalizedNumber) }
+                            }
+                        },
+                        onDeleteMessage = { msgId -> viewModel.deleteSmsMessage(msgId) },
+                        onDeleteConversation = { conv ->
+                            viewModel.deleteSmsConversation(conv) { popOverlay() }
+                        },
+                        onMarkRead = { conv -> viewModel.markSmsConversationRead(conv) },
                         onNotify = { viewModel.postMessage(it) }
                     )
                 }
@@ -372,14 +457,19 @@ fun InkPhoneApp(
                     SettingsScreen(
                         preferences = state.preferences,
                         isDefaultDialer = state.isDefaultDialer,
+                        isDefaultSmsApp = state.isDefaultSmsApp,
                         isCallScreeningActive = state.isCallScreeningActive,
-                        hasAllPermissions = state.hasContactsPermission && state.hasCallLogPermission && state.hasCallPhonePermission,
+                        hasAllPermissions = state.hasContactsPermission &&
+                            state.hasCallLogPermission &&
+                            state.hasCallPhonePermission &&
+                            state.hasSmsPermission,
                         accounts = state.accounts,
                         categories = state.categories,
                         activeSims = state.activeSims,
                         blockedNumbers = state.blockedNumbers,
                         onBack = { popOverlay() },
                         onRequestDefaultDialer = { launchDefaultDialerRequest() },
+                        onRequestDefaultSms = { launchDefaultSmsRequest() },
                         onRequestCallScreeningRole = { launchCallScreeningRequest() },
                         onRequestPermissions = { permissionsLauncher.launch(requiredPermissions) },
                         onSetThemeMode = viewModel::setThemeMode,
@@ -388,6 +478,8 @@ fun InkPhoneApp(
                         onSetBaseFontSize = viewModel::setBaseFontSize,
                         onSetPreferredSimId = viewModel::setPreferredSimId,
                         onSetAutoRejectBlocked = viewModel::setAutoRejectBlocked,
+                        onSetShowInCallPhoto = viewModel::setShowInCallPhoto,
+                        onToggleInCallExtraField = viewModel::toggleInCallExtraField,
                         onUpdateAccount = viewModel::updateAccount,
                         onToggleAccountEnabled = viewModel::toggleAccountEnabled,
                         onCreateAccount = viewModel::createCustomAccount,
@@ -462,6 +554,7 @@ fun InkPhoneApp(
                                     InkBottomNavigationBar(
                                         currentTab = currentTab,
                                         missedCount = state.missedCallsCount,
+                                        unreadSmsCount = state.unreadSmsConversationsCount,
                                         onSelectTab = { currentTab = it }
                                     )
                                 }
@@ -476,6 +569,7 @@ fun InkPhoneApp(
                                     InkSideNavigationRail(
                                         currentTab = currentTab,
                                         missedCount = state.missedCallsCount,
+                                        unreadSmsCount = state.unreadSmsConversationsCount,
                                         onSelectTab = { currentTab = it }
                                     )
                                 }
@@ -499,7 +593,9 @@ fun InkPhoneApp(
                                                 pushOverlay(AppOverlayRoute.ContactDetail(contact.contactId, null, contact.lookupKey))
                                             },
                                             onCallClick = { viewModel.initiateCall(it) },
-                                            onSmsClick = { TelecomHelper.openSms(context, it) },
+                                            onSmsClick = { number ->
+                                                pushOverlay(AppOverlayRoute.MessageThread(number))
+                                            },
                                             onGoToContacts = { currentTab = MainTab.CONTACTS },
                                             modifier = contentMod
                                         )
@@ -515,6 +611,30 @@ fun InkPhoneApp(
                                                 pushOverlay(AppOverlayRoute.ContactDetail(group.contactId, group.number))
                                             },
                                             onDirectCallClick = { viewModel.initiateCall(it) },
+                                            modifier = contentMod
+                                        )
+
+                                        MainTab.MESSAGES -> MessagesScreen(
+                                            sections = state.smsSections,
+                                            contacts = state.contacts,
+                                            searchQuery = state.smsSearchQuery,
+                                            unreadOnly = state.smsUnreadOnly,
+                                            unreadConversationsCount = state.unreadSmsConversationsCount,
+                                            hasSmsPermission = state.hasSmsPermission,
+                                            isDefaultSmsApp = state.isDefaultSmsApp,
+                                            onSearchQueryChange = viewModel::setSmsSearchQuery,
+                                            onFilterUnreadChange = viewModel::setSmsUnreadOnly,
+                                            onConversationClick = { conv ->
+                                                pushOverlay(AppOverlayRoute.MessageThread(conv.address))
+                                            },
+                                            onStartNewConversation = { address ->
+                                                pushOverlay(AppOverlayRoute.MessageThread(address))
+                                            },
+                                            onDirectCallClick = { viewModel.initiateCall(it) },
+                                            onDeleteConversation = { conv -> viewModel.deleteSmsConversation(conv) },
+                                            onRequestPermissions = { permissionsLauncher.launch(requiredPermissions) },
+                                            onRequestDefaultSms = { launchDefaultSmsRequest() },
+                                            onNotify = { viewModel.postMessage(it) },
                                             modifier = contentMod
                                         )
 
@@ -629,6 +749,7 @@ fun InkPhoneApp(
 private fun InkBottomNavigationBar(
     currentTab: MainTab,
     missedCount: Int,
+    unreadSmsCount: Int,
     onSelectTab: (MainTab) -> Unit
 ) {
     val colors = InkTheme.colors
@@ -642,7 +763,7 @@ private fun InkBottomNavigationBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -652,15 +773,26 @@ private fun InkBottomNavigationBar(
                 val bg = if (selected) colors.ink else colors.paper
                 val fg = if (selected) colors.paper else colors.inkSecondary
 
+                val badgeCount = when (tab) {
+                    MainTab.RECENTS -> missedCount
+                    MainTab.MESSAGES -> unreadSmsCount
+                    else -> 0
+                }
+                val badgeColor = when {
+                    selected -> colors.paper
+                    tab == MainTab.RECENTS -> colors.error
+                    else -> colors.ink
+                }
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 52.dp)
-                        .padding(horizontal = 3.dp)
+                        .padding(horizontal = 2.dp)
                         .clip(shape)
                         .background(bg, shape)
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                        .padding(vertical = 6.dp, horizontal = 2.dp)
                         .testTag("nav_tab_${tab.name.lowercase()}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -672,12 +804,12 @@ private fun InkBottomNavigationBar(
                             tint = fg,
                             modifier = Modifier.size(20.dp)
                         )
-                        if (tab == MainTab.RECENTS && missedCount > 0 && !selected) {
-                            Spacer(modifier = Modifier.width(3.dp))
+                        if (badgeCount > 0 && !selected) {
+                            Spacer(modifier = Modifier.width(2.dp))
                             Text(
-                                text = missedCount.coerceAtMost(99).toString(),
-                                style = InkTheme.typography.badge,
-                                color = colors.error
+                                text = badgeCount.coerceAtMost(99).toString(),
+                                style = InkTheme.typography.badge.copy(fontSize = 10.sp),
+                                color = badgeColor
                             )
                         }
                     }
@@ -685,10 +817,12 @@ private fun InkBottomNavigationBar(
                     Text(
                         text = tab.title,
                         style = InkTheme.typography.caption.copy(
+                            fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = fg,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -701,13 +835,14 @@ private fun InkBottomNavigationBar(
 private fun InkSideNavigationRail(
     currentTab: MainTab,
     missedCount: Int,
+    unreadSmsCount: Int,
     onSelectTab: (MainTab) -> Unit
 ) {
     val colors = InkTheme.colors
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
-                .width(104.dp)
+                .width(108.dp)
                 .fillMaxHeight()
                 .background(colors.paper)
                 .statusBarsPadding()
@@ -745,7 +880,11 @@ private fun InkSideNavigationRail(
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    val label = if (tab == MainTab.RECENTS && missedCount > 0) "${tab.title} ($missedCount)" else tab.title
+                    val label = when {
+                        tab == MainTab.RECENTS && missedCount > 0 -> "${tab.title} ($missedCount)"
+                        tab == MainTab.MESSAGES && unreadSmsCount > 0 -> "${tab.title} ($unreadSmsCount)"
+                        else -> tab.title
+                    }
                     Text(
                         text = label,
                         style = InkTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),

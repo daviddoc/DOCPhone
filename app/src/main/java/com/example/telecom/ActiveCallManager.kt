@@ -24,6 +24,12 @@ data class ActiveCallUiState(
     val contactName: String = "Desconocido",
     val accountName: String = "SIN CUENTA",
     val categoryLabel: String = "",
+    val photoUri: String? = null,
+    val organization: String = "",
+    val jobTitle: String = "",
+    val notes: String = "",
+    val email: String = "",
+    val address: String = "",
     val simLabel: String? = null,
     val phase: CallPhase = CallPhase.RINGING,
     val connectedAtMillis: Long? = null,
@@ -75,13 +81,25 @@ object ActiveCallManager {
         contactName: String,
         accountName: String,
         categoryLabel: String,
-        isSpam: Boolean
+        isSpam: Boolean,
+        photoUri: String? = null,
+        organization: String = "",
+        jobTitle: String = "",
+        notes: String = "",
+        email: String = "",
+        address: String = ""
     ) {
         _callState.update { current ->
             current?.copy(
                 contactName = contactName,
                 accountName = accountName,
                 categoryLabel = categoryLabel,
+                photoUri = photoUri,
+                organization = organization,
+                jobTitle = jobTitle,
+                notes = notes,
+                email = email,
+                address = address,
                 isSpamFlagged = isSpam
             )
         }

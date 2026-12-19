@@ -16,16 +16,21 @@ import com.example.data.model.CategoryInfo
 import com.example.data.model.ContactDraft
 import com.example.data.model.ContactItem
 import com.example.data.model.SimSlotInfo
+import com.example.data.model.SmsConversation
+import com.example.data.model.SmsTimeSection
+import com.example.data.prefs.InCallExtraField
 import com.example.data.prefs.PreferencesRepository
 import com.example.data.prefs.ThemeMode
 import com.example.data.prefs.UserPreferences
 import com.example.data.repository.CallLogRepository
 import com.example.data.repository.ContactsRepository
 import com.example.data.repository.SaveContactResult
+import com.example.data.repository.SmsRepository
 import com.example.data.util.T9Matcher
 import com.example.data.util.VCardCodec
 import com.example.designsystem.InkFontOption
 import com.example.designsystem.InkShapeStyle
+import com.example.sms.SmsEventBus
 import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,16 +48,22 @@ data class PhoneUiState(
     val categories: List<CategoryInfo> = emptyList(),
     val allCallRecords: List<CallRecord> = emptyList(),
     val recentSections: List<CallTimeSection> = emptyList(),
+    val smsConversations: List<SmsConversation> = emptyList(),
+    val smsSections: List<SmsTimeSection> = emptyList(),
     val blockedNumbers: List<BlockedNumberEntity> = emptyList(),
     val activeSims: List<SimSlotInfo> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val isDefaultDialer: Boolean = false,
+    val isDefaultSmsApp: Boolean = false,
     val isCallScreeningActive: Boolean = false,
     val hasContactsPermission: Boolean = false,
     val hasCallLogPermission: Boolean = false,
     val hasCallPhonePermission: Boolean = false,
+    val hasSmsPermission: Boolean = false,
     val isLoading: Boolean = false,
     val recentsMissedOnly: Boolean = false,
+    val smsSearchQuery: String = "",
+    val smsUnreadOnly: Boolean = false,
     val contactSearchQuery: String = "",
     val selectedAccountKey: String? = null,
     val selectedCategoryId: Long? = null,
@@ -69,6 +80,9 @@ data class PhoneUiState(
 
     val missedCallsCount: Int
         get() = allCallRecords.count { it.direction == CallDirection.MISSED || it.direction == CallDirection.REJECTED }
+
+    val unreadSmsConversationsCount: Int
+        get() = smsConversations.count { !it.isBlocked && it.unreadCount > 0 }
 
     val filteredContacts: List<ContactItem>
         get() = contacts.filter { contact ->
@@ -97,6 +111,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = db.dao()
     val contactsRepo = ContactsRepository(appContext, dao)
     val callLogRepo = CallLogRepository(appContext)
+    val smsRepo = SmsRepository(appContext)
     private val prefsRepo = PreferencesRepository(appContext)
 
     private val _uiState = MutableStateFlow(PhoneUiState())
@@ -104,7 +119,16 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         observeLocalStores()
+        observeSmsEvents()
         refreshAll()
+    }
+
+    private fun observeSmsEvents() {
+        viewModelScope.launch {
+            SmsEventBus.smsChanged.collect {
+                refreshAllInternal()
+            }
+        }
     }
 
     private fun observeLocalStores() {
@@ -139,7 +163,9 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val hasContacts = contactsRepo.hasReadContactsPermission()
             val hasCallLog = callLogRepo.hasReadCallLogPermission()
             val hasCallPhone = TelecomHelper.hasCallPhonePermission(appContext)
+            val hasSms = smsRepo.hasReadSmsPermission()
             val isDefault = TelecomHelper.isDefaultDialer(appContext)
+            val isDefaultSms = TelecomHelper.isDefaultSmsApp(appContext)
             val isCallScreening = TelecomHelper.isCallScreeningActive(appContext)
             val sims = TelecomHelper.getActiveSims(appContext)
 
@@ -148,18 +174,30 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val missedOnly = _uiState.value.recentsMissedOnly
             val sections = callLogRepo.buildGroupedSections(calls, missedOnly)
 
+            val blocked = dao.getAllBlockedNumbers()
+            val smsConversations = smsRepo.loadConversations(contacts, blocked)
+            val smsSections = smsRepo.buildGroupedSections(
+                conversations = smsConversations,
+                unreadOnly = _uiState.value.smsUnreadOnly,
+                searchQuery = _uiState.value.smsSearchQuery
+            )
+
             _uiState.update { state ->
                 state.copy(
                     contacts = contacts,
                     accounts = accounts,
                     allCallRecords = calls,
                     recentSections = sections,
+                    smsConversations = smsConversations,
+                    smsSections = smsSections,
                     activeSims = sims,
                     isDefaultDialer = isDefault,
+                    isDefaultSmsApp = isDefaultSms,
                     isCallScreeningActive = isCallScreening,
                     hasContactsPermission = hasContacts,
                     hasCallLogPermission = hasCallLog,
                     hasCallPhonePermission = hasCallPhone,
+                    hasSmsPermission = hasSms,
                     isLoading = false
                 )
             }
@@ -186,6 +224,88 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
                 postMessage("Registro eliminado")
             } else {
                 postMessage("Sin permiso para modificar el registro de llamadas")
+            }
+        }
+    }
+
+    // --- SMS Messages ---
+    fun setSmsSearchQuery(query: String) {
+        _uiState.update { state ->
+            state.copy(
+                smsSearchQuery = query,
+                smsSections = smsRepo.buildGroupedSections(
+                    conversations = state.smsConversations,
+                    unreadOnly = state.smsUnreadOnly,
+                    searchQuery = query
+                )
+            )
+        }
+    }
+
+    fun setSmsUnreadOnly(unreadOnly: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                smsUnreadOnly = unreadOnly,
+                smsSections = smsRepo.buildGroupedSections(
+                    conversations = state.smsConversations,
+                    unreadOnly = unreadOnly,
+                    searchQuery = state.smsSearchQuery
+                )
+            )
+        }
+    }
+
+    fun sendSms(address: String, body: String, subscriptionId: Int = -1) {
+        viewModelScope.launch {
+            if (!smsRepo.hasSendSmsPermission()) {
+                postMessage("Concede permiso de SMS para enviar mensajes")
+                return@launch
+            }
+            val ok = smsRepo.sendSms(address, body, subscriptionId)
+            if (ok) {
+                refreshAllInternal()
+                postMessage("SMS enviado")
+            } else {
+                postMessage("No se pudo enviar el SMS. Revisa el número y permisos.")
+            }
+        }
+    }
+
+    fun markSmsConversationRead(conversation: SmsConversation) {
+        viewModelScope.launch {
+            if (smsRepo.markConversationRead(conversation)) {
+                refreshAllInternal()
+            }
+        }
+    }
+
+    fun deleteSmsMessage(messageId: Long) {
+        viewModelScope.launch {
+            if (!TelecomHelper.isDefaultSmsApp(appContext)) {
+                postMessage("Activa DOCPhone como app de SMS predeterminada para eliminar mensajes")
+                return@launch
+            }
+            if (smsRepo.deleteMessage(messageId)) {
+                refreshAllInternal()
+                postMessage("Mensaje eliminado")
+            } else {
+                postMessage("No se pudo eliminar el mensaje")
+            }
+        }
+    }
+
+    fun deleteSmsConversation(conversation: SmsConversation, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            if (!TelecomHelper.isDefaultSmsApp(appContext)) {
+                postMessage("Activa DOCPhone como app de SMS predeterminada para eliminar hilos")
+                return@launch
+            }
+            if (smsRepo.deleteConversation(conversation)) {
+                refreshAllInternal()
+                postMessage("Conversación eliminada")
+                onDone()
+            } else {
+                postMessage("No se pudo eliminar la conversación")
             }
         }
     }
@@ -446,6 +566,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             TelecomHelper.syncBlockToSystem(appContext, number.trim(), block = true)
+            refreshAll()
             postMessage("Número bloqueado: ${number.trim()}")
         }
     }
@@ -454,6 +575,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             dao.deleteBlockedNumber(normalizedNumber)
             TelecomHelper.syncBlockToSystem(appContext, normalizedNumber, block = false)
+            refreshAll()
             postMessage("Número desbloqueado")
         }
     }
@@ -511,6 +633,22 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     fun setBaseFontSize(sizeSp: Float) = viewModelScope.launch { prefsRepo.setBaseFontSize(sizeSp) }
     fun setPreferredSimId(simId: String) = viewModelScope.launch { prefsRepo.setPreferredSimId(simId) }
     fun setAutoRejectBlocked(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoRejectBlocked(enabled) }
+    fun setShowInCallPhoto(enabled: Boolean) = viewModelScope.launch { prefsRepo.setShowInCallPhoto(enabled) }
+
+    fun toggleInCallExtraField(field: InCallExtraField) {
+        val current = _uiState.value.preferences.inCallExtraFields
+        val next = if (field in current) {
+            current.filterNot { it == field }
+        } else if (current.size >= UserPreferences.MAX_INCALL_EXTRA_FIELDS) {
+            postMessage("Máximo 3 campos adicionales en pantalla de llamada. Desmarca uno primero.")
+            return
+        } else {
+            current + field
+        }
+        viewModelScope.launch {
+            prefsRepo.setInCallExtraFields(next)
+        }
+    }
 
     fun getContactCalls(contact: ContactItem): List<CallRecord> =
         callLogRepo.getCallsForContact(_uiState.value.allCallRecords, contact)
